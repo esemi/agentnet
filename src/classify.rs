@@ -1,5 +1,5 @@
 use crate::{Page, Site};
-use flate2::read::GzDecoder;
+use flate2::read::MultiGzDecoder;
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -22,6 +22,10 @@ const TRAINING: [&str; 5] = [
     "bytespider",
 ];
 
+/// Порог подобран на пилоте: у отдельных текстов для агентов совпадение до 15%,
+/// у автоконвертации HTML от 25%.
+const REWRITTEN: f64 = 0.2;
+
 #[derive(Serialize, Default)]
 struct Verdict {
     stratum: String,
@@ -34,6 +38,9 @@ struct Verdict {
     text_control: usize,
     text_agent: usize,
     text_markdown: usize,
+    markdown_overlap: Option<f64>,
+    /// Куда привели редиректы: по нему видны зеркала и дубли
+    url: String,
 }
 
 /// Видимый текст: без тегов, script/style и лишних пробелов.
@@ -142,16 +149,18 @@ fn markdown_text(md: &str) -> String {
     text(&out)
 }
 
-/// Доля разных слов `a`, которые встречаются в `b`.
+/// Доля фраз `a` по 4 слова, которые дословно есть в `b`. По отдельным словам сравнивать
+/// нельзя: на большой странице найдётся почти любое.
 fn overlap(a: &str, b: &str) -> f64 {
-    let words = |s: &str| -> HashSet<String> {
-        s.to_lowercase()
+    let phrases = |s: &str| -> HashSet<String> {
+        let s = s.to_lowercase();
+        let words: Vec<&str> = s
             .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| w.chars().count() > 2)
-            .map(String::from)
-            .collect()
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.windows(4).map(|w| w.join(" ")).collect()
     };
-    let (a, b) = (words(a), words(b));
+    let (a, b) = (phrases(a), phrases(b));
     a.intersection(&b).count() as f64 / a.len().max(1) as f64
 }
 
@@ -238,30 +247,27 @@ fn verdict(site: Site) -> Verdict {
         {
             s.push("webmcp");
         }
-        let supports = s.len() > before;
 
-        // Уровень 3, только кандидаты. Два браузерных ответа должны совпасть с точностью до 10%.
+        // Два браузерных ответа должны совпасть с точностью до 10%, иначе сравнивать нечего
         let human = v.text_browser.max(v.text_control);
         let stable = control.ok() && v.text_browser.abs_diff(v.text_control) * 10 <= human;
-        let mut first = false;
-        if stable && v.text_agent > human * 3 / 2 && v.text_agent > human + 500 {
+        let more = |n: usize| stable && n > human * 3 / 2 && n > human + 500;
+        // Обычно это prerender: человек увидит то же самое после выполнения JS
+        if more(v.text_agent) {
             s.push("agent_gets_more");
-            first = true;
         }
-        // Без единого скрипта, иначе сюда попадают все JS-приложения
-        if stable && human < 200 && supports && !browser.body.to_lowercase().contains("<script") {
-            s.push("stub_html");
-            first = true;
-        }
-        // На JS-приложениях сравнивать не с чем: текста в HTML почти нет
+        let supports = s.len() > before;
+
+        // Уровень 3: для агента написан отдельный текст. На JS-приложениях не проверяем,
+        // там текста в HTML почти нет и сравнивать не с чем.
+        let mut first = false;
         if has_md && stable && human >= 500 {
-            if v.text_markdown > human * 3 / 2 && v.text_markdown > human + 500 {
+            if more(v.text_markdown) {
                 s.push("markdown_gets_more");
-                first = true;
             }
-            if v.text_markdown >= 200
-                && overlap(&markdown_text(&md.body), &text(&browser.body)) < 0.5
-            {
+            let share = overlap(&markdown_text(&md.body), &text(&browser.body));
+            v.markdown_overlap = Some(share);
+            if v.text_markdown >= 200 && share < REWRITTEN {
                 s.push("markdown_rewritten");
                 first = true;
             }
@@ -274,13 +280,14 @@ fn verdict(site: Site) -> Verdict {
         });
         v.signals = s;
     }
+    v.url = browser.url.clone();
     v.stratum = site.stratum;
     v.domain = site.domain;
     v
 }
 
 pub fn run(input: &str, output: &str) {
-    let reader = BufReader::new(GzDecoder::new(File::open(input).expect("open input")));
+    let reader = BufReader::new(MultiGzDecoder::new(File::open(input).expect("open input")));
     let mut out = BufWriter::new(File::create(output).expect("create output"));
     let mut stats: BTreeMap<String, (usize, usize, BTreeMap<String, usize>)> = BTreeMap::new();
     for line in reader.lines() {
@@ -397,6 +404,6 @@ mod tests {
         );
         assert_eq!(with(&[("llms", 200, "text/plain", "# Site")]), Some(2));
         assert_eq!(with(&[("llms", 200, h, "<!doctype html># Site")]), Some(1));
-        assert_eq!(with(&[("agent", 200, h, &long.repeat(3))]), Some(3));
+        assert_eq!(with(&[("agent", 200, h, &long.repeat(3))]), Some(2));
     }
 }
