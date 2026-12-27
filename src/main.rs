@@ -1,4 +1,6 @@
 //! agentnet crawl <domains.tsv> <out.jsonl.gz> [concurrency]
+//! agentnet classify <out.jsonl.gz> <sites.jsonl>
+mod classify;
 mod crawl;
 
 use serde::{Deserialize, Serialize};
@@ -36,8 +38,11 @@ async fn main() {
         ["crawl", input, output, n] => {
             crawl::run(input, output, n.parse().expect("concurrency")).await
         }
+        ["classify", input, output] => classify::run(input, output),
         _ => {
-            eprintln!("agentnet crawl <domains.tsv> <out.jsonl.gz> [concurrency]");
+            eprintln!(
+                "agentnet crawl <domains.tsv> <out.jsonl.gz> [concurrency]\nagentnet classify <out.jsonl.gz> <sites.jsonl>"
+            );
             std::process::exit(2);
         }
     }
