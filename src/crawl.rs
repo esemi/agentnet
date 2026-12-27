@@ -19,7 +19,7 @@ const BROWSER: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML
 const AGENT: &str = "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot";
 const HTML: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const MARKDOWN: &str = "text/markdown, text/html;q=0.5, */*;q=0.1";
-const MAX_BODY: usize = 512 * 1024;
+const MAX_BODY: usize = 4 * 1024 * 1024;
 
 const FILES: [(&str, &str); 4] = [
     ("robots", "/robots.txt"),
